@@ -8,8 +8,44 @@ In a September 2026 study of nine open-weight models, eight scored **0% exact ma
 a better model: it renders the text with a real shaping engine, places it on the surface, blends it in with
 diffusion, and checks the result with OCR.
 
-> **Status:** pre-release. All stages are implemented. Shaping and placement are tested on CPU; the GPU stages
-> (scene generation, auto detection, blending, OCR) are being validated on the benchmark before v0.1.
+> **Status:** pre-release (v0.1 coming). The full pipeline runs end to end on a free Colab T4 (about 10 GB GPU
+> memory); first benchmark results below.
+
+![SDXL alone vs likho on the same prompts](examples/results/highlights.jpg)
+
+## Results (first benchmark, Dec 2026)
+
+20 Hindi prompts across shop signs, product labels, posters, festival banners, road and station signs
+(11 of them deliberately hard: conjuncts like क्ष, ज्ञ, ष्ठ, न्न and vowel signs). SDXL is asked to write the text
+itself; likho uses SDXL for the scene and writes the text. Text is read back with
+[IndicPhotoOCR](https://github.com/Bhashini-IITJ/IndicPhotoOCR).
+
+| | SDXL alone | likho |
+| --- | --- | --- |
+| OCR exact match | 0 / 20 (0%) | **19 / 20 (95%)** |
+| Mean character error rate | 8.60 | **0.01** |
+| Exact on the 19 prompts the OCR reads correctly when the text is clean | 0 / 19 | **19 / 19** |
+| Exact on the 11 hard prompts | 0 / 11 | **10 / 11** |
+
+likho's one miss (गुप्ता मिष्ठान्न भंडार) is the OCR's limit, not the rendering: the OCR misreads that word
+even on a perfectly clean render (19/20 clean-text ceiling). A text surface was found automatically in all 20
+scenes; 17 passed the OCR check on the first attempt.
+
+**Read these numbers with care:**
+- The OCR that scores likho is also the one likho uses to check itself, and likho's fallback is rendered
+  text, so high OCR scores are partly by design. They show the spelling is right, not that the result looks
+  natural. A blind rating by Hindi readers is next.
+- SDXL is a weak baseline for Hindi. Stronger open models (e.g. Z-Image-Turbo, 68% on Hindi in Writing India)
+  are next to compare.
+- 20 prompts written for this project, one seed each; the two columns are separate generations of the same
+  scene description, not the same image.
+
+Full grid (SDXL alone · likho before blending · likho final): [examples/results/before_after.jpg](examples/results/before_after.jpg) ·
+per-prompt scores: [examples/results/scores.csv](examples/results/scores.csv) ·
+setup: SDXL base 1.0, 30 steps, seed 0, small canny ControlNet, Colab T4. Reproduce with
+[examples/colab_pipeline.ipynb](examples/colab_pipeline.ipynb).
+
+### Why shaping matters
 
 ![Pillow default vs likho](examples/shaping_comparison.png)
 
@@ -76,7 +112,8 @@ Try it on a free GPU: [examples/colab_pipeline.ipynb](examples/colab_pipeline.ip
 - [x] Text shaping, bundled fonts, fit-to-box
 - [x] Text-area detection (mask and auto) and placement with perspective and lighting
 - [x] Blending, OCR check and retry pipeline
-- [ ] 200-prompt benchmark vs SDXL, FLUX and Z-Image-Turbo → **v0.1 on PyPI**
+- [x] First 20-prompt benchmark vs SDXL (95% exact vs 0%)
+- [ ] Blind human rating of legibility and naturalness; Z-Image-Turbo and FLUX baselines → **v0.1 on PyPI**
 - [ ] Hugging Face Space demo
 - [ ] v0.2: glyph ControlNet trained on synthetic Indic scene text; Marathi, Bengali, Gujarati
 
