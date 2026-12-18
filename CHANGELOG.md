@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 (Dec 2026)
+
+- **Fix:** a mask painted in several separate strokes (for example one per line of old lettering) is now
+  treated as one surface. Before, only the largest stroke was used, so the other lines of fake text stayed.
+  Tiny stray specks (under 5% of the largest stroke) are still ignored.
+- **Demo:** [Hugging Face Space](https://huggingface.co/spaces/KrishnaGarg04/likho) (runs on free ZeroGPU
+  hardware; SSR turned off so the page renders).
+
 ## 0.1.0 (Dec 2026): first release
 
 Correct Hindi (Devanagari) text in AI-generated images.

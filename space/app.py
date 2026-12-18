@@ -13,8 +13,20 @@ from likho.fonts import FONTS
 from likho.place import place_text
 from likho.region import SurfaceError, find_text_area
 
+try:  # preinstalled on Hugging Face ZeroGPU Spaces; absent when run locally
+    import spaces
+except ImportError:
+    spaces = None
+
 MAX_SIDE = 1600  # larger photos are scaled down first, to keep the free CPU fast
 HERE = Path(__file__).parent
+
+if spaces is not None:
+    # ZeroGPU refuses to start without one @spaces.GPU function. The demo itself runs on
+    # CPU, so this is never called and uses none of the GPU quota.
+    @spaces.GPU
+    def _gpu_placeholder() -> None:
+        return None
 
 
 def to_pil(img) -> Image.Image | None:
@@ -121,5 +133,7 @@ def build_ui() -> gr.Blocks:
     return demo
 
 
+demo = build_ui()  # module-level, so Spaces (and gradio's reloader) find it
+
 if __name__ == "__main__":
-    build_ui().launch()
+    demo.launch(ssr_mode=False)  # SSR left the page blank on Spaces; plain client rendering works

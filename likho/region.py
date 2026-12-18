@@ -67,8 +67,11 @@ def max_corner_skew(corners: np.ndarray) -> float:
     return worst
 
 
+MERGE_MIN_FRACTION = 0.05  # blobs smaller than this share of the largest are treated as specks
+
+
 def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
-    """Fit a quadrilateral to the largest white region of a mask.
+    """Fit a quadrilateral to the white region of a mask (separate strokes are merged).
 
     Tries polygon simplification first (keeps perspective), then the minimum-area rotated
     rectangle, then the upright bounding box; takes the first that matches the region's area.
@@ -78,9 +81,13 @@ def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
     contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         raise ValueError("mask is empty: no white region to place text on")
-    contour = max(contours, key=cv2.contourArea)
-    area = cv2.contourArea(contour)
+    largest = max(cv2.contourArea(c) for c in contours)
+    # A surface painted in several strokes (one per line of old lettering) is one area:
+    # merge every blob of real size, ignore specks.
+    parts = [c for c in contours if cv2.contourArea(c) >= MERGE_MIN_FRACTION * largest]
+    contour = np.concatenate(parts)
     hull = cv2.convexHull(contour)
+    area = largest if len(parts) == 1 else cv2.contourArea(hull)
     perimeter = cv2.arcLength(hull, True)
     for eps in (0.01, 0.02, 0.03, 0.05, 0.08):
         approx = cv2.approxPolyDP(hull, eps * perimeter, True)

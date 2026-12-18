@@ -11,6 +11,13 @@ diffusion, and checks the result with OCR.
 > **Status:** v0.1, alpha. The full pipeline runs end to end on a free Colab T4 (about 10 GB GPU memory);
 > shaping and placement run on any CPU. First benchmark results below.
 
+**[Try it in your browser](https://huggingface.co/spaces/KrishnaGarg04/likho)**: upload a photo, paint over a
+board or banner, type Hindi, and press Write. No install needed.
+
+[![PyPI](https://img.shields.io/pypi/v/likho)](https://pypi.org/project/likho/)
+[![Hugging Face Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20it-yellow)](https://huggingface.co/spaces/KrishnaGarg04/likho)
+[![CI](https://github.com/KrishnaGarg04/likho/actions/workflows/ci.yml/badge.svg)](https://github.com/KrishnaGarg04/likho/actions/workflows/ci.yml)
+
 ![SDXL alone vs likho on the same prompts](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/results/highlights.jpg)
 
 ## Results (first benchmark, Dec 2026)

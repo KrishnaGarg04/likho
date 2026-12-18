@@ -25,6 +25,19 @@ def test_quad_from_mask_recovers_corners():
     assert np.abs(found - QUAD).max() <= 3
 
 
+def test_quad_from_mask_merges_separate_strokes():
+    # two brush strokes, one per line of old lettering, plus a stray speck
+    m = np.zeros((400, 600), np.uint8)
+    m[100:160, 150:450] = 255  # line 1
+    m[190:240, 220:380] = 255  # line 2, a separate blob
+    m[380:383, 10:13] = 255  # speck: ignored
+    quad = quad_from_mask(m)
+    xs, ys = quad[:, 0], quad[:, 1]
+    assert ys.min() <= 102 and ys.max() >= 238  # covers both lines
+    assert xs.min() <= 152 and xs.max() >= 448
+    assert ys.max() < 300 and xs.min() > 100  # but not the speck
+
+
 def test_quad_from_mask_rejects_empty():
     with pytest.raises(ValueError):
         quad_from_mask(Image.new("L", SIZE, 0))
