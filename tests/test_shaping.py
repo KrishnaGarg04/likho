@@ -49,3 +49,26 @@ def test_fit_text_fits_box():
 def test_empty_text_rejected():
     with pytest.raises(ValueError):
         render_text("   ")
+
+
+def test_fit_lines_one_line_on_wide_boards():
+    from likho.shaping import fit_lines
+
+    s = fit_lines("श्री गणेश मेडिकल", (800, 120))
+    assert "\n" not in s.text
+
+
+def test_fit_lines_breaks_lines_on_square_panels_and_grows():
+    from likho.shaping import fit_lines
+
+    one = fit_lines("श्री गणेश मेडिकल", (300, 300), max_lines=1)
+    multi = fit_lines("श्री गणेश मेडिकल", (300, 300))
+    assert multi.text.count("\n") >= 1 and multi.size >= one.size * 1.12
+    assert multi.image.width <= 300 and multi.image.height <= 300
+    assert multi.text.replace("\n", " ") == "श्री गणेश मेडिकल"  # breaks only between words, keeps order
+
+
+def test_fit_lines_single_word_never_breaks():
+    from likho.shaping import fit_lines
+
+    assert "\n" not in fit_lines("नमस्ते", (200, 400)).text

@@ -135,3 +135,21 @@ def test_auto_finder_falls_back_to_other_words():
     _box, score, word = finder.find_box(Image.new("RGB", SIZE), "signboard")
     assert word == "board" and score == 0.5
     assert asked == ["signboard", "sign board", "sign", "board"]  # stopped once a good box was found
+
+
+def test_rank_prefers_wide_high_boxes_on_near_ties():
+    from likho.region import rank_surface
+
+    board = rank_surface([50, 40, 600, 140], 0.40, SIZE)  # wide, near the top
+    window = rank_surface([300, 200, 420, 400], 0.44, SIZE)  # squarish, lower down, slightly higher score
+    assert board > window
+    assert rank_surface([0, 0, 10, 10], 0.9, SIZE) > board  # a much more confident box still wins
+
+
+def test_square_panel_gets_bigger_multiline_text():
+    panel = np.array([[200, 100], [400, 100], [400, 300], [200, 300]], np.float32)
+    img = Image.fromarray(np.full((SIZE[1], SIZE[0], 3), 200, np.uint8))
+    one = place_text(img, "श्री गणेश मेडिकल", panel, max_lines=1)
+    multi = place_text(img, "श्री गणेश मेडिकल", panel)
+    ink_rows = lambda p: np.nonzero((np.asarray(p.text_mask) > 20).any(axis=1))[0]
+    assert np.ptp(ink_rows(multi)) > 1.8 * np.ptp(ink_rows(one))  # text block is much taller

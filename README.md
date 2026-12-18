@@ -20,7 +20,8 @@ diffusion, and checks the result with OCR.
 2. Generate the scene with a blank signboard          scene.py   SDXL
 3. Find the text area                                 region.py  your mask, or Grounding DINO + SAM
 4. Shape the text                                     shaping.py HarfBuzz via Pillow/Raqm
-5. Place it: perspective warp, ink colour, lighting   place.py
+5. Place it: repaint surface, 1-3 lines, perspective,  place.py
+   ink colour, lighting, grain
 6. Blend: ControlNet inpainting keeps letter shapes   blend.py   SDXL + canny ControlNet
 7. OCR check → pass, or retry 6 at lower strength     verify.py  IndicPhotoOCR
 ```

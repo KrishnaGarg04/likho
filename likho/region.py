@@ -61,6 +61,18 @@ def mask_from_corners(corners: np.ndarray, size: tuple[int, int]) -> Image.Image
     return Image.fromarray(m)
 
 
+def rank_surface(box: list[float], score: float, size: tuple[int, int]) -> float:
+    """Detector score nudged toward where shop text usually is: wide boxes, higher in the frame.
+
+    Breaks near-ties such as a door window vs the board above it. Adds at most +0.15.
+    """
+    x0, y0, x1, y1 = box
+    aspect = (x1 - x0) / max(1.0, y1 - y0)
+    wide = float(np.clip(np.log2(max(aspect, 1e-6)), 0.0, 2.0)) / 2.0  # 0 at square, 1 at 4:1 or wider
+    high = 1.0 - ((y0 + y1) / 2) / size[1]  # 1 at the top edge, 0 at the bottom
+    return score + 0.1 * wide + 0.05 * high
+
+
 class AutoRegionFinder:
     """Finds a text surface from a word query with Grounding DINO + SAM (needs `likho[diffusion]`)."""
 
@@ -125,8 +137,9 @@ class AutoRegionFinder:
         for box, sc in zip(res["boxes"].tolist(), res["scores"].tolist(), strict=True):
             if (box[2] - box[0]) * (box[3] - box[1]) < self.min_area * img_area:
                 continue  # ignore tiny boxes (a sticker, a distant sign)
-            if best is None or sc > best[1]:
-                best = (box, float(sc))
+            ranked = rank_surface(box, float(sc), image.size)
+            if best is None or ranked > best[1]:
+                best = (box, ranked)
         return best
 
     def segment(self, image: Image.Image, box: list[float]) -> Image.Image:

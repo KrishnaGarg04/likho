@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .region import mask_from_corners
-from .shaping import fit_text
+from .shaping import fit_lines
 
 SUPERSAMPLE = 2
 
@@ -110,13 +110,18 @@ def clear_surface(image: Image.Image, corners: np.ndarray, inset: float = 0.015,
 
 def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | None = None,
                color: tuple[int, int, int] | None = None, margin: float = 0.12,
-               lighting: bool = True, script: str = "devanagari", clear: bool = False) -> Placement:
+               lighting: bool = True, script: str = "devanagari", clear: bool = False,
+               max_lines: int = 3, grain: float = 1.0, soften: float = 0.6, opacity: float = 0.94) -> Placement:
     """Return the image with `text` drawn onto the quad `corners`, plus the warped ink mask.
 
     Args:
         margin: empty border inside the quad, as a fraction of its width/height.
         lighting: shade the ink with the surface's brightness falloff.
         clear: repaint the surface plain first (removes fake or old lettering).
+        max_lines: break the text over up to this many lines when the surface is tall (1 = never).
+        grain: how strongly the ink picks up the surface's own texture (0 = flat ink).
+        soften: edge blur in pixels at 1024 px image size, so letters are no sharper than the photo.
+        opacity: ink coverage; slightly under 1 lets the surface show through like paint.
     """
     img = clear_surface(image, corners) if clear else image.convert("RGB")
     corners = np.asarray(corners, np.float32)
@@ -126,8 +131,8 @@ def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | N
     # Fit text into the rectified surface at 2x, centred.
     W, H = w * SUPERSAMPLE, h * SUPERSAMPLE
     box = (max(1, int(W * (1 - 2 * margin))), max(1, int(H * (1 - 2 * margin))))
-    shaped = fit_text(text, box, font=font, color=(255, 255, 255, 255), padding=0.0, script=script,
-                      max_size=max(16, H))
+    shaped = fit_lines(text, box, font=font, color=(255, 255, 255, 255), padding=0.0, script=script,
+                       max_size=max(16, H), max_lines=max_lines)
     flat = np.zeros((H, W), np.uint8)
     glyph_alpha = np.asarray(shaped.mask)
     y0, x0 = (H - glyph_alpha.shape[0]) // 2, (W - glyph_alpha.shape[1]) // 2
@@ -145,7 +150,15 @@ def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | N
     ink[:] = color
     if lighting:
         ink *= _shading(rgb, inside)[..., None]
-    a = alpha.astype(np.float32)[..., None] / 255.0
+    if grain:  # carry the surface's fine texture into the ink, as paint on wood or print on paper would
+        lum = _luminance(rgb.astype(np.float32))
+        detail = lum - cv2.GaussianBlur(lum, (0, 0), 1.5)
+        ink *= (1 + grain * detail / max(1.0, float(lum[inside].mean())))[..., None]
+    a = alpha.astype(np.float32)
+    sigma = soften * max(img.size) / 1024
+    if sigma > 0.05:
+        a = cv2.GaussianBlur(a, (0, 0), sigma)
+    a = (a * opacity / 255.0)[..., None]
     out = rgb.astype(np.float32) * (1 - a) + ink * a
     out = np.clip(out + 0.5, 0, 255).astype(np.uint8)
     return Placement(image=Image.fromarray(out), text_mask=Image.fromarray(alpha), corners=corners,
