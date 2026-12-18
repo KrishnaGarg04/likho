@@ -136,3 +136,27 @@ def test_blend_helpers():
     out = np.asarray(paste_back(orig, gen, soft))
     assert (out[10, 10] == np.asarray(orig)[10, 10]).all()  # far outside: untouched
     assert out[170, 320, 2] > 240  # inside: generated
+
+
+def test_blender_shares_weights_in_fp16(monkeypatch):
+    """from_pipe must get torch_dtype=float16, or diffusers casts the shared SDXL to float32 in place."""
+    torch = __import__("pytest").importorskip("torch")
+    diffusers = __import__("pytest").importorskip("diffusers")
+    from likho.blend import Blender
+
+    seen = {}
+
+    class FakePipe:
+        def to(self, device):
+            return self
+
+    monkeypatch.setattr(diffusers.ControlNetModel, "from_pretrained", classmethod(lambda cls, *a, **k: "cn"))
+    monkeypatch.setattr(diffusers.StableDiffusionXLControlNetInpaintPipeline, "from_pipe",
+                        classmethod(lambda cls, pipe, **kw: seen.update(kw) or FakePipe()))
+
+    class Shared:
+        def load(self):
+            return "sdxl"
+
+    Blender(share_with=Shared(), device="cpu").load()
+    assert seen["torch_dtype"] == torch.float16 and seen["controlnet"] == "cn"

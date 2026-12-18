@@ -64,8 +64,10 @@ class Blender:
 
             cn = ControlNetModel.from_pretrained(self.controlnet_id, torch_dtype=torch.float16)
             if self.share_with is not None:
+                # torch_dtype is required: without it from_pipe casts the *shared* SDXL weights to
+                # float32 in place, doubling the UNet to ~10 GB.
                 self.pipe = StableDiffusionXLControlNetInpaintPipeline.from_pipe(
-                    self.share_with.load(), controlnet=cn)
+                    self.share_with.load(), controlnet=cn, torch_dtype=torch.float16)
             else:
                 from diffusers import AutoencoderKL
 
