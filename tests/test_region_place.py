@@ -153,3 +153,43 @@ def test_square_panel_gets_bigger_multiline_text():
     multi = place_text(img, "श्री गणेश मेडिकल", panel)
     ink_rows = lambda p: np.nonzero((np.asarray(p.text_mask) > 20).any(axis=1))[0]
     assert np.ptp(ink_rows(multi)) > 1.8 * np.ptp(ink_rows(one))  # text block is much taller
+
+
+def test_order_corners_rotated_45_degrees_gives_four_distinct_points():
+    diamond = np.array([[300, 100], [400, 200], [300, 300], [200, 200]], np.float32)
+    ordered = order_corners(diamond)
+    assert len({tuple(p) for p in ordered.tolist()}) == 4
+
+
+def test_sliver_mask_from_sam_falls_back_to_detector_box():
+    from likho.region import AutoRegionFinder
+
+    finder = AutoRegionFinder(device="cpu")
+    box = [60.0, 40.0, 580.0, 150.0]
+    finder.find_box = lambda image, query: (box, 0.6, "label")
+    sliver = Image.new("L", SIZE, 0)
+    sliver.paste(255, (60, 90, 580, 91))  # a 1-px-tall "surface", as SAM produced on prompt 9
+    finder.segment = lambda image, b: sliver
+    area = finder(Image.new("RGB", SIZE), "label")
+    assert np.allclose(area.corners, [[60, 40], [580, 40], [580, 150], [60, 150]])
+
+
+def test_hopelessly_thin_surface_raises_surface_error():
+    from likho.region import AutoRegionFinder, SurfaceError
+
+    finder = AutoRegionFinder(device="cpu")
+    finder.find_box = lambda image, query: ([60.0, 90.0, 580.0, 92.0], 0.6, "label")
+    finder.segment = lambda image, b: Image.new("L", SIZE, 0)
+    with pytest.raises(SurfaceError):
+        finder(Image.new("RGB", SIZE), "label")
+
+
+def test_pipeline_reports_too_small_surface_instead_of_crashing():
+    from likho.pipeline import Pipeline
+    from likho.region import SurfaceError
+
+    tiny = np.array([[100, 100], [114, 100], [114, 114], [100, 114]], np.float32)
+    mask = mask_from_corners(tiny, SIZE)
+    pipe = Pipeline(verify=False, blender=lambda im, m, p="", strength=0, seed=0: im)
+    with pytest.raises(SurfaceError):  # SurfaceError is a LookupError, so callers can catch either
+        pipe("गुप्ता मिष्ठान्न भंडार और भी बहुत लंबा नाम", image=surface(), mask=mask)

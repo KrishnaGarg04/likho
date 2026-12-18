@@ -11,10 +11,16 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
+INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))  # zero-width marks OCR can emit
+
 
 def normalize(text: str) -> str:
-    """NFC-normalise and collapse whitespace so equal text compares equal."""
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """NFC-normalise, drop invisible zero-width marks, collapse whitespace, so equal-looking text compares equal.
+
+    OCR sometimes inserts a zero-width joiner (U+200D) that changes nothing visible; it should not
+    turn a correct read into a miss.
+    """
+    return " ".join(unicodedata.normalize("NFC", text).translate(INVISIBLE).split())
 
 
 def char_error_rate(expected: str, got: str) -> float:

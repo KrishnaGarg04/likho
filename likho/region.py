@@ -26,18 +26,37 @@ class TextArea:
     query: str = "mask"  # which word found it (auto mode)
 
 
+class SurfaceError(LookupError):
+    """No usable surface for the text (none found, or too thin or small to write on)."""
+
+
 def order_corners(points: np.ndarray) -> np.ndarray:
-    """Order 4 points as top-left, top-right, bottom-right, bottom-left."""
+    """Order 4 points as top-left, top-right, bottom-right, bottom-left.
+
+    Sorts by angle around the centre (never returns the same point twice, even for a quad
+    rotated ~45 degrees), then starts from the point nearest the top-left.
+    """
     pts = np.asarray(points, dtype=np.float32).reshape(4, 2)
-    s, d = pts.sum(axis=1), pts[:, 1] - pts[:, 0]
-    return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], np.float32)
+    c = pts.mean(axis=0)
+    pts = pts[np.argsort(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))]  # clockwise on screen
+    return np.roll(pts, -int(np.argmin(pts.sum(axis=1))), axis=0)
+
+
+def quad_is_usable(corners: np.ndarray, mask_area: float | None = None, min_side: float = 12) -> bool:
+    """A real 4-sided surface: no side shorter than `min_side` px and, if given, covering roughly the mask."""
+    c = np.asarray(corners, np.float32)
+    sides = np.linalg.norm(c - np.roll(c, -1, axis=0), axis=1)
+    if sides.min() < min_side:
+        return False
+    area = abs(cv2.contourArea(c))
+    return mask_area is None or 0.5 * mask_area <= area <= 1.6 * mask_area
 
 
 def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
     """Fit a quadrilateral to the largest white region of a mask.
 
-    Tries polygon simplification first (keeps perspective); falls back to the minimum-area
-    rotated rectangle when the region is not clearly four-sided.
+    Tries polygon simplification first (keeps perspective), then the minimum-area rotated
+    rectangle, then the upright bounding box; takes the first that matches the region's area.
     """
     m = np.asarray(mask.convert("L") if isinstance(mask, Image.Image) else mask)
     m = (m > 127).astype(np.uint8) * 255
@@ -45,13 +64,20 @@ def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
     if not contours:
         raise ValueError("mask is empty: no white region to place text on")
     contour = max(contours, key=cv2.contourArea)
+    area = cv2.contourArea(contour)
     hull = cv2.convexHull(contour)
     perimeter = cv2.arcLength(hull, True)
     for eps in (0.01, 0.02, 0.03, 0.05, 0.08):
         approx = cv2.approxPolyDP(hull, eps * perimeter, True)
         if len(approx) == 4:
-            return order_corners(approx.reshape(4, 2))
-    return order_corners(cv2.boxPoints(cv2.minAreaRect(contour)))
+            quad = order_corners(approx.reshape(4, 2))
+            if quad_is_usable(quad, area, min_side=1):
+                return quad
+    rect = order_corners(cv2.boxPoints(cv2.minAreaRect(contour)))
+    if quad_is_usable(rect, area, min_side=1):
+        return rect
+    x, y, w, h = cv2.boundingRect(contour)
+    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], np.float32)
 
 
 def mask_from_corners(corners: np.ndarray, size: tuple[int, int]) -> Image.Image:
@@ -173,10 +199,22 @@ class AutoRegionFinder:
         found = self.find_box(image, query)
         if found is None:
             tried = ", ".join(dict.fromkeys([query, *self.fallbacks]))
-            raise LookupError(f"no text surface found (tried: {tried}); pass a mask instead")
+            raise SurfaceError(f"no text surface found (tried: {tried}); pass a mask instead")
         box, score, word = found
         mask = self.segment(image, box)
-        return TextArea(corners=quad_from_mask(mask), mask=mask, score=score, query=word)
+        min_side = max(12.0, 0.02 * min(image.size))
+        try:
+            corners = quad_from_mask(mask)
+        except ValueError:  # SAM returned an empty mask
+            corners = np.zeros((4, 2), np.float32)
+        if not quad_is_usable(corners, min_side=min_side):
+            # SAM sometimes returns a sliver; the detector's own box is a safer surface.
+            x0, y0, x1, y1 = box
+            corners = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
+            mask = mask_from_corners(corners, image.size)
+            if not quad_is_usable(corners, min_side=min_side):
+                raise SurfaceError(f"the {word!r} found is too thin to write on; pass a mask instead")
+        return TextArea(corners=corners, mask=mask, score=score, query=word)
 
 
 def find_text_area(image: Image.Image, mask: Image.Image | None = None, query: str = "signboard",

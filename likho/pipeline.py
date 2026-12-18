@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .place import place_text
-from .region import find_text_area
+from .region import SurfaceError, find_text_area
 from .verify import Score, score
 
 STRENGTH_STEPS = (1.0, 0.6, 0.3, 0.0)
@@ -108,8 +108,11 @@ class Pipeline:
 
         area = find_text_area(image, mask=mask, query=query,
                               finder=None if mask is not None else self.finder)
-        placed = place_text(image, text, area.corners, font=self.font, color=color, script=self.script,
-                            clear=self.clear_surface)
+        try:
+            placed = place_text(image, text, area.corners, font=self.font, color=color, script=self.script,
+                                clear=self.clear_surface)
+        except ValueError as e:  # the surface is too small for any readable size
+            raise SurfaceError(f"surface found by {area.query!r} is too small for the text: {e}") from e
         extra = {"placed": placed.image, "found_by": area.query}
 
         attempts: list[Attempt] = []

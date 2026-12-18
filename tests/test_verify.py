@@ -13,3 +13,9 @@ def test_cer_perfect_and_wrong():
 def test_cer_one_missing_halant():
     # "नमसते" drops the halant (्) of "नमस्ते": 1 edit over 6 code points.
     assert abs(char_error_rate("नमस्ते", "नमसते") - 1 / 6) < 1e-9
+
+
+def test_zero_width_joiner_from_ocr_is_ignored():
+    # Prompt 7 in the benchmark: OCR returned "आम का\u200d अचार" for a correct render.
+    assert exact_match("आम का अचार", "आम का\u200d अचार")
+    assert char_error_rate("आम का अचार", "आम का\u200d अचार") == 0.0
