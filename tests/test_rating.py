@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 pd = pytest.importorskip("pandas")
-spec = importlib.util.spec_from_file_location("analyze", Path(__file__).parent.parent / "rating" / "analyze.py")
+SCRIPT = Path(__file__).parent.parent / "rating" / "analyze.py"
+if not SCRIPT.exists():  # the rating kit lives in the repo, not in the released package
+    pytest.skip("rating/analyze.py not present", allow_module_level=True)
+spec = importlib.util.spec_from_file_location("analyze", SCRIPT)
 analyze = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(analyze)
 

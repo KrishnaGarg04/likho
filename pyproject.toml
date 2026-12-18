@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "likho"
-version = "0.0.8"
+version = "0.1.0"
 description = "Correct Indic text in AI-generated images: real text shaping, diffusion blending, OCR-verified."
 readme = "README.md"
 license = "Apache-2.0"
@@ -12,7 +12,14 @@ requires-python = ">=3.10"
 authors = [{ name = "likho contributors" }]
 keywords = ["diffusion", "text-rendering", "indic", "devanagari", "hindi", "diffusers", "computer-vision"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Multimedia :: Graphics",
     "Natural Language :: Hindi",
@@ -30,9 +37,14 @@ likho = "likho.cli:main"
 [project.urls]
 Homepage = "https://github.com/KrishnaGarg04/likho"
 Issues = "https://github.com/KrishnaGarg04/likho/issues"
+Changelog = "https://github.com/KrishnaGarg04/likho/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["likho"]
+
+[tool.hatch.build.targets.sdist]
+# Keep the source package small: code, fonts, tests and docs; not benchmark images or notebooks.
+include = ["/likho", "/tests", "/bench", "/README.md", "/CHANGELOG.md", "/LICENSE", "/pyproject.toml"]
 
 [tool.ruff]
 line-length = 110

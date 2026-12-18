@@ -8,10 +8,10 @@ In a September 2026 study of nine open-weight models, eight scored **0% exact ma
 a better model: it renders the text with a real shaping engine, places it on the surface, blends it in with
 diffusion, and checks the result with OCR.
 
-> **Status:** pre-release (v0.1 coming). The full pipeline runs end to end on a free Colab T4 (about 10 GB GPU
-> memory); first benchmark results below.
+> **Status:** v0.1, alpha. The full pipeline runs end to end on a free Colab T4 (about 10 GB GPU memory);
+> shaping and placement run on any CPU. First benchmark results below.
 
-![SDXL alone vs likho on the same prompts](examples/results/highlights.jpg)
+![SDXL alone vs likho on the same prompts](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/results/highlights.jpg)
 
 ## Results (first benchmark, Dec 2026)
 
@@ -40,14 +40,14 @@ scenes; 17 passed the OCR check on the first attempt.
 - 20 prompts written for this project, one seed each; the two columns are separate generations of the same
   scene description, not the same image.
 
-Full grid (SDXL alone · likho before blending · likho final): [examples/results/before_after.jpg](examples/results/before_after.jpg) ·
-per-prompt scores: [examples/results/scores.csv](examples/results/scores.csv) ·
+Full grid (SDXL alone · likho before blending · likho final): [examples/results/before_after.jpg](https://github.com/KrishnaGarg04/likho/blob/main/examples/results/before_after.jpg) ·
+per-prompt scores: [examples/results/scores.csv](https://github.com/KrishnaGarg04/likho/blob/main/examples/results/scores.csv) ·
 setup: SDXL base 1.0, 30 steps, seed 0, small canny ControlNet, Colab T4. Reproduce with
-[examples/colab_pipeline.ipynb](examples/colab_pipeline.ipynb).
+[examples/colab_pipeline.ipynb](https://github.com/KrishnaGarg04/likho/blob/main/examples/colab_pipeline.ipynb).
 
 ### Why shaping matters
 
-![Pillow default vs likho](examples/shaping_comparison.png)
+![Pillow default vs likho](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/shaping_comparison.png)
 
 ## How it works
 
@@ -67,19 +67,19 @@ If no blend passes the OCR check, likho returns the un-blended placement, so the
 Generated "blank" signs usually still carry fake letters, so likho repaints the surface plain first
 (its main colour, its own lighting, a matching grain), then writes:
 
-![clearing a generated signboard](examples/clear_surface_demo.png)
+![clearing a generated signboard](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/clear_surface_demo.png)
 
 On a whole poster or banner, likho keeps the design and repaints only a soft panel behind the text:
 
-![text panel on festival banners](examples/banner_demo.png)
+![text panel on festival banners](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/banner_demo.png)
 
-![placement demo](examples/placement_demo.png)
+![placement demo](https://raw.githubusercontent.com/KrishnaGarg04/likho/main/examples/placement_demo.png)
 
 ## Install
 
 ```bash
-pip install git+https://github.com/KrishnaGarg04/likho                  # shaping + placement (CPU)
-pip install "likho[diffusion] @ git+https://github.com/KrishnaGarg04/likho"   # + GPU stages
+pip install likho                # shaping + placement (CPU)
+pip install "likho[diffusion]"   # + scene generation, auto detection, blending (GPU)
 # OCR check. --no-deps: IndicPhotoOCR pins old versions that clash with diffusers
 git clone https://github.com/Bhashini-IITJ/IndicPhotoOCR && pip install --no-deps -e IndicPhotoOCR
 pip install pytorch-lightning easydict lmdb timm nltk shapely scipy matplotlib
@@ -105,7 +105,7 @@ res.image.save("diwali.png")
 print(res.passed, res.score)                        # OCR read-back and character error rate
 ```
 
-Try it on a free GPU: [examples/colab_pipeline.ipynb](examples/colab_pipeline.ipynb).
+Try it on a free GPU: [examples/colab_pipeline.ipynb](https://github.com/KrishnaGarg04/likho/blob/main/examples/colab_pipeline.ipynb).
 
 ## Roadmap
 
@@ -119,7 +119,7 @@ Try it on a free GPU: [examples/colab_pipeline.ipynb](examples/colab_pipeline.ip
 
 ## Contributing
 
-Good first issues: add a font, add a benchmark prompt, add a script. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Good first issues: add a font, add a benchmark prompt, add a script. See [CONTRIBUTING.md](https://github.com/KrishnaGarg04/likho/blob/main/CONTRIBUTING.md).
 
 ## Licence and credits
 

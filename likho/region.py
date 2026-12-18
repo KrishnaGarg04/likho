@@ -154,9 +154,12 @@ class AutoRegionFinder:
             if not self.keep_on_gpu:
                 model.to("cpu")
                 if str(self.device).startswith("cuda"):
-                    import torch
+                    try:
+                        import torch
 
-                    torch.cuda.empty_cache()
+                        torch.cuda.empty_cache()
+                    except ImportError:  # no torch, so nothing was on the GPU
+                        pass
 
     def detect(self, image: Image.Image, query: str) -> tuple[list[float], float] | None:
         """Best box [x0, y0, x1, y1] and its score for `query`, or None."""

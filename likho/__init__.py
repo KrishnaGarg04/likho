@@ -2,7 +2,7 @@
 
 from .shaping import ShapedText, ShapingUnavailableError, check_shaping, fit_text, render_text
 
-__version__ = "0.0.8"
+__version__ = "0.1.0"
 __all__ = ["ShapedText", "ShapingUnavailableError", "check_shaping", "fit_text", "render", "render_text"]
 
 
