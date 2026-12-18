@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "likho"
-version = "0.0.2"
+version = "0.0.3"
 description = "Correct Indic text in AI-generated images: real text shaping, diffusion blending, OCR-verified."
 readme = "README.md"
 license = "Apache-2.0"

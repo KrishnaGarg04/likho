@@ -46,9 +46,13 @@ class Blender:
     """ControlNet inpainting on SDXL (needs `likho[diffusion]` and a GPU)."""
 
     def __init__(self, model: str = "stabilityai/stable-diffusion-xl-base-1.0",
-                 controlnet: str = "diffusers/controlnet-canny-sdxl-1.0", device: str = "cuda",
+                 controlnet: str = "diffusers/controlnet-canny-sdxl-1.0-small", device: str = "cuda",
                  steps: int = 30, share_with=None, cpu_offload: bool = False):
-        """`share_with`: a SceneGenerator whose loaded weights are reused (saves ~7 GB of GPU memory)."""
+        """`share_with`: a SceneGenerator whose loaded weights are reused (saves ~7 GB of GPU memory).
+
+        The default "-small" canny ControlNet is 7x smaller than the full one and fits next to SDXL on a
+        16 GB GPU; use "diffusers/controlnet-canny-sdxl-1.0" on larger GPUs.
+        """
         self.model, self.controlnet_id, self.device, self.steps = model, controlnet, device, steps
         self.share_with, self.cpu_offload = share_with, cpu_offload
         self.pipe = None
@@ -63,9 +67,13 @@ class Blender:
                 self.pipe = StableDiffusionXLControlNetInpaintPipeline.from_pipe(
                     self.share_with.load(), controlnet=cn)
             else:
+                from diffusers import AutoencoderKL
+
+                from .scene import FP16_VAE
+
                 self.pipe = StableDiffusionXLControlNetInpaintPipeline.from_pretrained(
                     self.model, controlnet=cn, torch_dtype=torch.float16, variant="fp16",
-                    use_safetensors=True)
+                    use_safetensors=True, vae=AutoencoderKL.from_pretrained(FP16_VAE, torch_dtype=torch.float16))
             if self.cpu_offload:
                 self.pipe.enable_model_cpu_offload()
             else:
@@ -73,7 +81,7 @@ class Blender:
         return self.pipe
 
     def __call__(self, image: Image.Image, text_mask: Image.Image, prompt: str = "",
-                 strength: float = 0.3, control_scale: float = 0.8, seed: int = 0) -> Image.Image:
+                 strength: float = 0.3, control_scale: float = 0.7, seed: int = 0) -> Image.Image:
         """Return `image` with the text area harmonised. strength=0 returns it unchanged."""
         if strength <= 0:
             return image.convert("RGB")

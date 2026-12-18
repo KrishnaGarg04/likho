@@ -8,6 +8,7 @@ Two ways in:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import cv2
@@ -64,9 +65,11 @@ class AutoRegionFinder:
 
     def __init__(self, detector: str = "IDEA-Research/grounding-dino-tiny",
                  segmenter: str = "facebook/sam-vit-base", device: str = "cuda",
-                 box_threshold: float = 0.3, text_threshold: float = 0.25):
+                 box_threshold: float = 0.3, text_threshold: float = 0.25, keep_on_gpu: bool = False):
+        """keep_on_gpu=False parks both models on the CPU between calls: they run once per image,
+        and the ~1 GB they free is what lets SDXL + ControlNet + OCR fit on a 16 GB GPU."""
         self.detector_id, self.segmenter_id, self.device = detector, segmenter, device
-        self.box_threshold, self.text_threshold = box_threshold, text_threshold
+        self.box_threshold, self.text_threshold, self.keep_on_gpu = box_threshold, text_threshold, keep_on_gpu
         self._loaded = False
 
     def _load(self) -> None:
@@ -75,10 +78,25 @@ class AutoRegionFinder:
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor, SamModel, SamProcessor
 
         self.det_proc = AutoProcessor.from_pretrained(self.detector_id)
-        self.det = AutoModelForZeroShotObjectDetection.from_pretrained(self.detector_id).to(self.device)
+        home = self.device if self.keep_on_gpu else "cpu"
+        self.det = AutoModelForZeroShotObjectDetection.from_pretrained(self.detector_id).to(home)
         self.sam_proc = SamProcessor.from_pretrained(self.segmenter_id)
-        self.sam = SamModel.from_pretrained(self.segmenter_id).to(self.device)
+        self.sam = SamModel.from_pretrained(self.segmenter_id).to(home)
         self._loaded = True
+
+    @contextmanager
+    def _on_device(self, model):
+        """Run `model` on the GPU, then park it back on the CPU and release the memory."""
+        model.to(self.device)
+        try:
+            yield model
+        finally:
+            if not self.keep_on_gpu:
+                model.to("cpu")
+                if str(self.device).startswith("cuda"):
+                    import torch
+
+                    torch.cuda.empty_cache()
 
     def detect(self, image: Image.Image, query: str) -> tuple[list[float], float] | None:
         """Best box [x0, y0, x1, y1] and its score for `query`, or None."""
@@ -87,8 +105,8 @@ class AutoRegionFinder:
         self._load()
         text = query.lower().strip().rstrip(".") + "."  # Grounding DINO expects lowercase, dot-terminated
         inputs = self.det_proc(images=image, text=text, return_tensors="pt").to(self.device)
-        with torch.no_grad():
-            outputs = self.det(**inputs)
+        with torch.no_grad(), self._on_device(self.det) as det:
+            outputs = det(**inputs)
         post = self.det_proc.post_process_grounded_object_detection
         kwargs = {"text_threshold": self.text_threshold, "target_sizes": [image.size[::-1]]}
         try:  # newer transformers
@@ -105,8 +123,8 @@ class AutoRegionFinder:
 
         self._load()
         inputs = self.sam_proc(image, input_boxes=[[box]], return_tensors="pt").to(self.device)
-        with torch.no_grad():
-            out = self.sam(**inputs)
+        with torch.no_grad(), self._on_device(self.sam) as sam:
+            out = sam(**inputs)
         masks = self.sam_proc.image_processor.post_process_masks(
             out.pred_masks.cpu(), inputs["original_sizes"].cpu(), inputs["reshaped_input_sizes"].cpu()
         )[0]

@@ -6,6 +6,7 @@ from PIL import Image
 
 BLANK_SUFFIX = ", the surface is blank and empty with no text, no letters, no writing"
 NEGATIVE = "text, letters, words, writing, typography, watermark, logo, signature, characters"
+FP16_VAE = "madebyollin/sdxl-vae-fp16-fix"
 
 
 def blank_scene_prompt(prompt: str) -> str:
@@ -17,17 +18,19 @@ class SceneGenerator:
     """SDXL text-to-image. Shares its weights with the Blender to save GPU memory."""
 
     def __init__(self, model: str = "stabilityai/stable-diffusion-xl-base-1.0", device: str = "cuda",
-                 steps: int = 30, cpu_offload: bool = False):
-        self.model, self.device, self.steps, self.cpu_offload = model, device, steps, cpu_offload
+                 steps: int = 30, cpu_offload: bool = False, vae: str | None = FP16_VAE):
+        """vae: an fp16-safe SDXL VAE (the stock one must upcast to fp32 to decode, costing memory)."""
+        self.model, self.device, self.steps, self.cpu_offload, self.vae = model, device, steps, cpu_offload, vae
         self.pipe = None
 
     def load(self):
         if self.pipe is None:
             import torch
-            from diffusers import StableDiffusionXLPipeline
+            from diffusers import AutoencoderKL, StableDiffusionXLPipeline
 
+            extra = {"vae": AutoencoderKL.from_pretrained(self.vae, torch_dtype=torch.float16)} if self.vae else {}
             self.pipe = StableDiffusionXLPipeline.from_pretrained(
-                self.model, torch_dtype=torch.float16, variant="fp16", use_safetensors=True)
+                self.model, torch_dtype=torch.float16, variant="fp16", use_safetensors=True, **extra)
             if self.cpu_offload:
                 self.pipe.enable_model_cpu_offload()
             else:

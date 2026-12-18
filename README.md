@@ -80,6 +80,6 @@ Code: Apache-2.0. Bundled fonts: SIL Open Font License 1.1 (Noto Sans Devanagari
 Hind by Indian Type Foundry); see `likho/fonts/OFL-*.txt`.
 OCR: [IndicPhotoOCR](https://github.com/Bhashini-IITJ/IndicPhotoOCR) (Bhashini, IIT Jodhpur).
 Models: [SDXL](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) (OpenRAIL++),
-[ControlNet canny SDXL](https://huggingface.co/diffusers/controlnet-canny-sdxl-1.0),
+[ControlNet canny SDXL small](https://huggingface.co/diffusers/controlnet-canny-sdxl-1.0-small), [SDXL VAE fp16 fix](https://huggingface.co/madebyollin/sdxl-vae-fp16-fix),
 [Grounding DINO](https://huggingface.co/IDEA-Research/grounding-dino-tiny),
 [SAM](https://huggingface.co/facebook/sam-vit-base).

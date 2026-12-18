@@ -75,3 +75,27 @@ def test_lighting_follows_surface():
     left = ink & (np.arange(SIZE[0])[None, :] < np.percentile(cols, 25))
     right = ink & (np.arange(SIZE[0])[None, :] > np.percentile(cols, 75))
     assert out[left][:, 0].mean() > out[right][:, 0].mean() + 20
+
+
+def test_auto_finder_parks_models_on_cpu():
+    from likho.region import AutoRegionFinder
+
+    class FakeModel:
+        def __init__(self):
+            self.where = []
+
+        def to(self, device):
+            self.where.append(device)
+            return self
+
+    finder = AutoRegionFinder(device="cuda:fake")
+    model = FakeModel()
+    with finder._on_device(model) as m:
+        assert m.where == ["cuda:fake"]  # on the GPU while running
+    assert model.where == ["cuda:fake", "cpu"]  # back on the CPU afterwards
+
+    keep = AutoRegionFinder(device="cuda:fake", keep_on_gpu=True)
+    model2 = FakeModel()
+    with keep._on_device(model2):
+        pass
+    assert model2.where == ["cuda:fake"]
