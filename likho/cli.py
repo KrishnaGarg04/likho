@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--strength", type=float, default=0.35)
     render.add_argument("--no-verify", action="store_true", help="skip the OCR check")
     render.add_argument("--cpu-offload", action="store_true", help="lower GPU memory, slower")
+    render.add_argument("--trust-ocr-checkpoints", action="store_true",
+                        help="let IndicPhotoOCR load its pickle-format model files (from its authors' GitHub)")
 
     args = parser.parse_args(argv)
     if args.command == "shape":
@@ -75,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         from .pipeline import Pipeline
 
         pipe = Pipeline(font=args.font, verify=not args.no_verify, strength=args.strength,
-                        cpu_offload=args.cpu_offload)
+                        cpu_offload=args.cpu_offload, trust_ocr_checkpoints=args.trust_ocr_checkpoints)
         res = pipe(args.text, prompt=args.prompt,
                    image=Image.open(args.image) if args.image else None,
                    mask=Image.open(args.mask) if args.mask else None, query=args.query, seed=args.seed)

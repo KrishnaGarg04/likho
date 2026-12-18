@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unicodedata
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,12 +60,55 @@ def crop_to_area(image: Image.Image, corners: np.ndarray | None, pad: float = 0.
     return image.crop(box)
 
 
-class IndicOCR:
-    """IndicPhotoOCR (Bhashini, IIT Jodhpur): detection -> script ID -> recognition."""
+SCRIPT_TO_OCR_LANG = {"devanagari": "hindi"}  # IndicPhotoOCR's recognition model per script
 
-    def __init__(self, device: str = "cuda:0", identifier_lang: str = "auto"):
-        self.device, self.identifier_lang = device, identifier_lang
+UNTRUSTED_MSG = (
+    "IndicPhotoOCR's recognition models are PyTorch Lightning checkpoints in the older pickle format, which "
+    "PyTorch >= 2.6 refuses to load by default because a pickle file can run code when loaded. They are "
+    "downloaded from the IndicPhotoOCR authors' GitHub releases. If you trust that source, create the reader "
+    "with IndicOCR(trust_checkpoints=True)."
+)
+
+
+@contextmanager
+def _allow_pickled_checkpoints():
+    """Temporarily let torch.load read full pickles, only while IndicPhotoOCR runs."""
+    import torch
+
+    original = torch.load
+
+    def load(*args, **kwargs):
+        if kwargs.get("weights_only") is None:
+            kwargs["weights_only"] = False
+        return original(*args, **kwargs)
+
+    torch.load = load
+    try:
+        yield
+    finally:
+        torch.load = original
+
+
+class IndicOCR:
+    """IndicPhotoOCR (Bhashini, IIT Jodhpur), with the script fixed instead of guessed.
+
+    IndicPhotoOCR's own `ocr()` always auto-identifies the script, and on garbled generated text it
+    guesses wrong (e.g. Malayalam for broken Hindi). We know the script, so we run its detector and
+    the recogniser for that script directly.
+
+    Args:
+        script: script of the expected text ("devanagari").
+        trust_checkpoints: allow loading the OCR's pickle-format model files (see UNTRUSTED_MSG).
+    """
+
+    def __init__(self, device: str = "cuda:0", script: str = "devanagari", trust_checkpoints: bool = False):
+        if script not in SCRIPT_TO_OCR_LANG:
+            raise ValueError(f"no OCR model mapped for script {script!r}")
+        self.device, self.lang, self.trust = device, SCRIPT_TO_OCR_LANG[script], trust_checkpoints
         self.ocr = None
+
+    def _guard(self):
+        return _allow_pickled_checkpoints() if self.trust else nullcontext()
 
     def load(self):
         if self.ocr is None:
@@ -76,14 +120,37 @@ class IndicOCR:
                     "&& pip install --no-deps -e IndicPhotoOCR "
                     "&& pip install pytorch-lightning easydict lmdb timm nltk shapely scipy matplotlib"
                 ) from e
-            self.ocr = OCR(verbose=False, identifier_lang=self.identifier_lang, device=self.device)
+            with self._guard():
+                self.ocr = OCR(verbose=False, identifier_lang=self.lang, device=self.device)
         return self.ocr
 
     def read(self, image: Image.Image, corners: np.ndarray | None = None) -> str:
-        """All text found in the (cropped) image, lines joined by spaces."""
+        """All text found in the (cropped) image, in reading order, lines joined by spaces."""
+        import cv2
+        from IndicPhotoOCR.utils.helper import detect_para
+
         ocr = self.load()
-        with tempfile.TemporaryDirectory() as d:  # the OCR API takes a file path
+        with tempfile.TemporaryDirectory() as d:  # the OCR API takes file paths
             path = os.path.join(d, "crop.png")
             crop_to_area(image.convert("RGB"), corners).save(path)
-            lines = ocr.ocr(path)
-        return " ".join(" ".join(words) for words in lines)
+            bgr = cv2.imread(path)
+            words = {}
+            try:
+                with self._guard():
+                    for i, bbox in enumerate(ocr.detect(path)):
+                        crop = ocr.crop_bbox(bgr, bbox)
+                        if crop is None:
+                            continue
+                        text, _conf = ocr.recognise(crop, self.lang, return_confidence=True)
+                        xs, ys = [p[0] for p in bbox], [p[1] for p in bbox]
+                        words[f"img_{i}"] = {"txt": text, "bbox": [min(xs), min(ys), max(xs), max(ys)]}
+                        os.remove(crop)
+            except Exception as e:
+                msg = str(e).lower()
+                if not self.trust and ("weights only" in msg or "weights_only" in msg):
+                    raise RuntimeError(UNTRUSTED_MSG) from e
+                raise
+        if not words:
+            return ""
+        top_down = dict(sorted(words.items(), key=lambda kv: kv[1]["bbox"][1]))  # lines come out top first
+        return " ".join(" ".join(line) for line in detect_para(top_down))

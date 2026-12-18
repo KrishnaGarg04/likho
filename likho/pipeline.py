@@ -49,9 +49,10 @@ class Pipeline:
 
     def __init__(self, script: str = "devanagari", font: str | None = None, device: str = "cuda",
                  generator=None, finder=None, blender=None, reader=None, verify: bool = True,
-                 strength: float = 0.35, cpu_offload: bool = False):
+                 strength: float = 0.35, cpu_offload: bool = False, trust_ocr_checkpoints: bool = False):
+        """trust_ocr_checkpoints: let the OCR load its pickle-format model files (see verify.UNTRUSTED_MSG)."""
         self.script, self.font, self.device, self.verify = script, font, device, verify
-        self.strength, self.cpu_offload = strength, cpu_offload
+        self.strength, self.cpu_offload, self.trust_ocr = strength, cpu_offload, trust_ocr_checkpoints
         self._generator, self._finder, self._blender, self._reader = generator, finder, blender, reader
 
     # Lazy defaults: heavy models load only when a stage actually needs them.
@@ -86,7 +87,8 @@ class Pipeline:
         if self._reader is None:
             from .verify import IndicOCR
 
-            self._reader = IndicOCR(device=f"{self.device}:0" if self.device == "cuda" else self.device)
+            self._reader = IndicOCR(device=f"{self.device}:0" if self.device == "cuda" else self.device,
+                                    script=self.script, trust_checkpoints=self.trust_ocr)
         return self._reader
 
     def __call__(self, text: str, prompt: str | None = None, image: Image.Image | None = None,
