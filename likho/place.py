@@ -72,16 +72,20 @@ def shrink_quad(corners: np.ndarray, inset: float) -> np.ndarray:
     return c + (c.mean(axis=0) - c) * inset
 
 
-def clear_surface(image: Image.Image, corners: np.ndarray, inset: float = 0.015, feather: float = 1.5,
-                  seed: int = 0) -> Image.Image:
+def clear_surface(image: Image.Image, corners: np.ndarray | None = None, inset: float = 0.015,
+                  feather: float = 1.5, seed: int = 0, soft_mask: np.ndarray | None = None) -> Image.Image:
     """Repaint the surface as a plain panel: its main colour, its own lighting, a matching grain.
 
     Generated "blank" signs usually carry fake letters anyway; writing over them leaves a mess and
-    confuses the OCR check. `inset` keeps the board's frame or border.
+    confuses the OCR check. `inset` keeps the board's frame or border. Pass `soft_mask` (float 0..1,
+    image-sized) instead of `corners` to repaint an arbitrary soft-edged area, such as a text panel.
     """
     rgb = np.asarray(image.convert("RGB"))
-    area = shrink_quad(corners, inset)
-    inside = np.asarray(mask_from_corners(area, image.size)) > 0
+    if soft_mask is not None:
+        inside = soft_mask > 0.5
+    else:
+        area = shrink_quad(corners, inset)
+        inside = np.asarray(mask_from_corners(area, image.size)) > 0
     if inside.sum() < 16:
         return image.convert("RGB")
     pixels = rgb[inside].astype(np.float32)
@@ -102,16 +106,23 @@ def clear_surface(image: Image.Image, corners: np.ndarray, inset: float = 0.015,
     noise = cv2.GaussianBlur(rng.normal(0, grain, rgb.shape[:2]).astype(np.float32), (0, 0), 0.8)
     fill += noise[..., None]
 
-    a = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), feather) if feather else inside.astype(np.float32)
-    a = (a * inside)[..., None]  # soft edge that never leaks outside the area
+    if soft_mask is not None:
+        a = np.clip(soft_mask, 0, 1)[..., None].astype(np.float32)
+    else:
+        a = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), feather) if feather else inside.astype(np.float32)
+        a = (a * inside)[..., None]  # soft edge that never leaks outside the area
     out = rgb.astype(np.float32) * (1 - a) + fill * a
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))
+
+
+LARGE_SURFACE = 0.3  # surface covering more of the image than this is a poster/banner design, not a sign
 
 
 def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | None = None,
                color: tuple[int, int, int] | None = None, margin: float = 0.12,
                lighting: bool = True, script: str = "devanagari", clear: bool = False,
-               max_lines: int = 3, grain: float = 1.0, soften: float = 0.6, opacity: float = 0.94) -> Placement:
+               max_lines: int = 3, grain: float = 1.0, soften: float = 0.6, opacity: float = 0.94,
+               large_surface: float = LARGE_SURFACE) -> Placement:
     """Return the image with `text` drawn onto the quad `corners`, plus the warped ink mask.
 
     Args:
@@ -122,25 +133,55 @@ def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | N
         grain: how strongly the ink picks up the surface's own texture (0 = flat ink).
         soften: edge blur in pixels at 1024 px image size, so letters are no sharper than the photo.
         opacity: ink coverage; slightly under 1 lets the surface show through like paint.
+        large_surface: if the surface covers more than this fraction of the image (a whole poster or
+            banner), the text takes at most ~65% of its width and only a soft panel behind the text is
+            repainted, so the design around it survives.
     """
-    img = clear_surface(image, corners) if clear else image.convert("RGB")
+    img = image.convert("RGB")
     corners = np.asarray(corners, np.float32)
     w, h = quad_size(corners)
-    color = color or pick_ink_color(img, corners)
+    large = abs(cv2.contourArea(corners)) > large_surface * img.width * img.height
 
     # Fit text into the rectified surface at 2x, centred.
     W, H = w * SUPERSAMPLE, h * SUPERSAMPLE
-    box = (max(1, int(W * (1 - 2 * margin))), max(1, int(H * (1 - 2 * margin))))
+    if large:
+        box = (max(1, int(W * 0.55)), max(1, int(H * 0.4)))
+    else:
+        box = (max(1, int(W * (1 - 2 * margin))), max(1, int(H * (1 - 2 * margin))))
     shaped = fit_lines(text, box, font=font, color=(255, 255, 255, 255), padding=0.0, script=script,
                        max_size=max(16, H), max_lines=max_lines)
     flat = np.zeros((H, W), np.uint8)
     glyph_alpha = np.asarray(shaped.mask)
-    y0, x0 = (H - glyph_alpha.shape[0]) // 2, (W - glyph_alpha.shape[1]) // 2
-    flat[y0:y0 + glyph_alpha.shape[0], x0:x0 + glyph_alpha.shape[1]] = glyph_alpha
+    gh, gw = glyph_alpha.shape
+    y0, x0 = (H - gh) // 2, (W - gw) // 2
+    flat[y0:y0 + gh, x0:x0 + gw] = glyph_alpha
 
-    # Warp the flat alpha onto the surface.
     src = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
     M = cv2.getPerspectiveTransform(src, corners)
+
+    # The area to repaint: the whole surface, or for a large design just a rounded panel behind the text.
+    target = corners
+    if large:
+        pad = int(0.18 * min(gh, gw / max(1, shaped.text.count("\n") + 1)) + 0.02 * W)
+        px0, py0 = max(0, x0 - pad), max(0, y0 - pad)
+        px1, py1 = min(W, x0 + gw + pad), min(H, y0 + gh + pad)
+        target = cv2.perspectiveTransform(
+            np.array([[[px0, py0], [px1, py0], [px1, py1], [px0, py1]]], np.float32), M)[0]
+        if clear:
+            panel = np.zeros((H, W), np.uint8)
+            r = max(1, int(0.12 * min(px1 - px0, py1 - py0)))
+            cv2.rectangle(panel, (px0 + r, py0), (px1 - r, py1), 255, -1)
+            cv2.rectangle(panel, (px0, py0 + r), (px1, py1 - r), 255, -1)
+            for cx, cy in ((px0 + r, py0 + r), (px1 - r, py0 + r), (px0 + r, py1 - r), (px1 - r, py1 - r)):
+                cv2.circle(panel, (cx, cy), r, 255, -1)
+            soft = cv2.warpPerspective(panel, M, img.size, flags=cv2.INTER_LINEAR).astype(np.float32) / 255
+            soft = cv2.GaussianBlur(soft, (0, 0), 0.006 * max(img.size))
+            img = clear_surface(img, soft_mask=soft)
+    elif clear:
+        img = clear_surface(img, corners)
+    color = color or pick_ink_color(img, target)
+
+    # Warp the flat alpha onto the surface.
     flat = cv2.GaussianBlur(flat, (0, 0), 0.5 * SUPERSAMPLE)  # anti-alias before shrinking by the warp
     alpha = cv2.warpPerspective(flat, M, img.size, flags=cv2.INTER_LINEAR, borderValue=0)
 

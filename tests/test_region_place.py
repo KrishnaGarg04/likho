@@ -193,3 +193,26 @@ def test_pipeline_reports_too_small_surface_instead_of_crashing():
     pipe = Pipeline(verify=False, blender=lambda im, m, p="", strength=0, seed=0: im)
     with pytest.raises(SurfaceError):  # SurfaceError is a LookupError, so callers can catch either
         pipe("गुप्ता मिष्ठान्न भंडार और भी बहुत लंबा नाम", image=surface(), mask=mask)
+
+
+def test_large_design_keeps_its_edges_and_text_stays_modest():
+    rng = np.random.default_rng(3)
+    design = Image.fromarray(rng.integers(0, 255, (SIZE[1], SIZE[0], 3), dtype=np.uint8))  # a busy poster
+    whole = np.array([[5, 5], [635, 5], [635, 475], [5, 475]], np.float32)
+    placed = place_text(design, "ईद मुबारक", whole, clear=True)
+    before, after = np.asarray(design), np.asarray(placed.image)
+    corner = (slice(0, 40), slice(0, 60))
+    assert np.array_equal(before[corner], after[corner])  # the design around the text survives
+    cols = np.nonzero((np.asarray(placed.text_mask) > 20).any(axis=0))[0]
+    assert np.ptp(cols) <= 0.6 * 630  # text takes at most ~55-60% of the width
+
+
+def test_skewed_mask_falls_back_to_rotated_rectangle():
+    from likho.region import max_corner_skew
+
+    m = np.zeros((SIZE[1], SIZE[0]), np.uint8)
+    import cv2
+
+    cv2.fillConvexPoly(m, np.array([[100, 100], [500, 120], [520, 300], [300, 160]], np.int32), 255)  # ragged
+    quad = quad_from_mask(Image.fromarray(m))
+    assert max_corner_skew(quad) <= 25.5

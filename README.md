@@ -33,6 +33,10 @@ Generated "blank" signs usually still carry fake letters, so likho repaints the 
 
 ![clearing a generated signboard](examples/clear_surface_demo.png)
 
+On a whole poster or banner, likho keeps the design and repaints only a soft panel behind the text:
+
+![text panel on festival banners](examples/banner_demo.png)
+
 ![placement demo](examples/placement_demo.png)
 
 ## Install

@@ -52,6 +52,21 @@ def quad_is_usable(corners: np.ndarray, mask_area: float | None = None, min_side
     return mask_area is None or 0.5 * mask_area <= area <= 1.6 * mask_area
 
 
+def max_corner_skew(corners: np.ndarray) -> float:
+    """Largest difference (degrees) between a corner angle and 90.
+
+    Real boards seen in perspective stay fairly close to square; a much more skewed four-point fit
+    usually means an arched or ragged mask, so a rotated rectangle is the safer surface.
+    """
+    c = np.asarray(corners, np.float32)
+    worst = 0.0
+    for i in range(4):
+        a, b = c[i - 1] - c[i], c[(i + 1) % 4] - c[i]
+        cos = float(np.dot(a, b) / max(1e-6, np.linalg.norm(a) * np.linalg.norm(b)))
+        worst = max(worst, abs(np.degrees(np.arccos(np.clip(cos, -1, 1))) - 90))
+    return worst
+
+
 def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
     """Fit a quadrilateral to the largest white region of a mask.
 
@@ -71,7 +86,7 @@ def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
         approx = cv2.approxPolyDP(hull, eps * perimeter, True)
         if len(approx) == 4:
             quad = order_corners(approx.reshape(4, 2))
-            if quad_is_usable(quad, area, min_side=1):
+            if quad_is_usable(quad, area, min_side=1) and max_corner_skew(quad) <= 25:
                 return quad
     rect = order_corners(cv2.boxPoints(cv2.minAreaRect(contour)))
     if quad_is_usable(rect, area, min_side=1):
