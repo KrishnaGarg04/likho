@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "likho"
+version = "0.0.1"
+description = "Correct Indic text in AI-generated images: real text shaping, diffusion blending, OCR-verified."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "likho contributors" }]
+keywords = ["diffusion", "text-rendering", "indic", "devanagari", "hindi", "diffusers", "computer-vision"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Multimedia :: Graphics",
+    "Natural Language :: Hindi",
+]
+dependencies = ["pillow>=10.0", "numpy>=1.24", "opencv-python-headless>=4.8"]
+
+[project.optional-dependencies]
+# Scene generation, auto text-area detection and blending. Optional, so shaping and placement work without a GPU.
+diffusion = ["torch>=2.1", "diffusers>=0.30", "transformers>=4.40", "accelerate"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+likho = "likho.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/KrishnaGarg04/likho"
+Issues = "https://github.com/KrishnaGarg04/likho/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["likho"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["*.ipynb"]  # Colab notebooks use shell lines and quick imports

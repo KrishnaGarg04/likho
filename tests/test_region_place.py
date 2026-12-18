@@ -1,0 +1,77 @@
+import numpy as np
+import pytest
+from PIL import Image
+
+from likho.place import pick_ink_color, place_text, quad_size
+from likho.region import find_text_area, mask_from_corners, order_corners, quad_from_mask
+
+SIZE = (640, 480)
+QUAD = np.array([[150, 120], [500, 90], [520, 260], [140, 280]], np.float32)  # tilted board
+
+
+def surface(value=(225, 215, 190)):
+    img = np.full((SIZE[1], SIZE[0], 3), 90, np.uint8)
+    img[np.asarray(mask_from_corners(QUAD, SIZE)) > 0] = value
+    return Image.fromarray(img)
+
+
+def test_order_corners_any_input_order():
+    shuffled = QUAD[[2, 0, 3, 1]]
+    assert np.allclose(order_corners(shuffled), QUAD)
+
+
+def test_quad_from_mask_recovers_corners():
+    found = quad_from_mask(mask_from_corners(QUAD, SIZE))
+    assert np.abs(found - QUAD).max() <= 3
+
+
+def test_quad_from_mask_rejects_empty():
+    with pytest.raises(ValueError):
+        quad_from_mask(Image.new("L", SIZE, 0))
+
+
+def test_find_text_area_mask_mode():
+    area = find_text_area(surface(), mask=mask_from_corners(QUAD, SIZE))
+    assert np.abs(area.corners - QUAD).max() <= 3
+
+
+def test_quad_size():
+    w, h = quad_size(QUAD)
+    assert 370 <= w <= 385 and 165 <= h <= 175
+
+
+def test_ink_contrasts_with_surface():
+    light = pick_ink_color(surface((230, 230, 220)), QUAD)
+    dark = pick_ink_color(surface((30, 40, 60)), QUAD)
+    assert sum(light) < 150 and sum(dark) > 600
+
+
+def test_text_lands_inside_quad_only():
+    img = surface()
+    placed = place_text(img, "शर्मा जनरल स्टोर", QUAD)
+    ink = np.asarray(placed.text_mask) > 20
+    inside = np.asarray(mask_from_corners(QUAD, SIZE)) > 0
+    assert ink.sum() > 2000  # there is real text
+    assert not (ink & ~inside).any()  # and none of it spills off the board
+    before, after = np.asarray(img), np.asarray(placed.image)
+    assert np.array_equal(before[~inside], after[~inside])  # the rest of the image is untouched
+
+
+def test_text_respects_margin():
+    placed = place_text(surface(), "नमस्ते", QUAD, margin=0.2)
+    _ys, xs = np.nonzero(np.asarray(placed.text_mask) > 20)
+    assert xs.min() > QUAD[:, 0].min() + 40 and xs.max() < QUAD[:, 0].max() - 40
+
+
+def test_lighting_follows_surface():
+    # Board brighter on the left than the right: the ink should follow.
+    img = np.asarray(surface()).astype(np.float32)
+    ramp = np.linspace(1.15, 0.6, SIZE[0])[None, :, None]
+    lit = Image.fromarray(np.clip(img * ramp, 0, 255).astype(np.uint8))
+    placed = place_text(lit, "क ख ग घ ङ च छ ज", QUAD, color=(200, 40, 40))
+    out = np.asarray(placed.image).astype(np.float32)
+    ink = np.asarray(placed.text_mask) > 200
+    cols = np.nonzero(ink)[1]
+    left = ink & (np.arange(SIZE[0])[None, :] < np.percentile(cols, 25))
+    right = ink & (np.arange(SIZE[0])[None, :] > np.percentile(cols, 75))
+    assert out[left][:, 0].mean() > out[right][:, 0].mean() + 20

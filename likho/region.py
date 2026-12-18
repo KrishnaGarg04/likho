@@ -1,0 +1,135 @@
+"""Stage 3: find where the text goes, as 4 corner points.
+
+Two ways in:
+- Mask mode: you pass a mask (white = text area). Works on CPU, always available.
+- Auto mode: Grounding DINO finds a "signboard" / "label" / "banner" box from words,
+  SAM turns the box into a precise mask, and the mask is fitted with a quadrilateral.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+from PIL import Image
+
+
+@dataclass
+class TextArea:
+    """Where the text goes. `corners` is float32 (4, 2): top-left, top-right, bottom-right, bottom-left."""
+
+    corners: np.ndarray
+    mask: Image.Image  # 'L', 255 inside the surface
+    score: float = 1.0  # detector confidence (1.0 for user masks)
+
+
+def order_corners(points: np.ndarray) -> np.ndarray:
+    """Order 4 points as top-left, top-right, bottom-right, bottom-left."""
+    pts = np.asarray(points, dtype=np.float32).reshape(4, 2)
+    s, d = pts.sum(axis=1), pts[:, 1] - pts[:, 0]
+    return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], np.float32)
+
+
+def quad_from_mask(mask: Image.Image | np.ndarray) -> np.ndarray:
+    """Fit a quadrilateral to the largest white region of a mask.
+
+    Tries polygon simplification first (keeps perspective); falls back to the minimum-area
+    rotated rectangle when the region is not clearly four-sided.
+    """
+    m = np.asarray(mask.convert("L") if isinstance(mask, Image.Image) else mask)
+    m = (m > 127).astype(np.uint8) * 255
+    contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ValueError("mask is empty: no white region to place text on")
+    contour = max(contours, key=cv2.contourArea)
+    hull = cv2.convexHull(contour)
+    perimeter = cv2.arcLength(hull, True)
+    for eps in (0.01, 0.02, 0.03, 0.05, 0.08):
+        approx = cv2.approxPolyDP(hull, eps * perimeter, True)
+        if len(approx) == 4:
+            return order_corners(approx.reshape(4, 2))
+    return order_corners(cv2.boxPoints(cv2.minAreaRect(contour)))
+
+
+def mask_from_corners(corners: np.ndarray, size: tuple[int, int]) -> Image.Image:
+    """Filled 'L' mask of the quad; size = (width, height)."""
+    m = np.zeros((size[1], size[0]), np.uint8)
+    cv2.fillConvexPoly(m, np.round(corners).astype(np.int32), 255)
+    return Image.fromarray(m)
+
+
+class AutoRegionFinder:
+    """Finds a text surface from a word query with Grounding DINO + SAM (needs `likho[diffusion]`)."""
+
+    def __init__(self, detector: str = "IDEA-Research/grounding-dino-tiny",
+                 segmenter: str = "facebook/sam-vit-base", device: str = "cuda",
+                 box_threshold: float = 0.3, text_threshold: float = 0.25):
+        self.detector_id, self.segmenter_id, self.device = detector, segmenter, device
+        self.box_threshold, self.text_threshold = box_threshold, text_threshold
+        self._loaded = False
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor, SamModel, SamProcessor
+
+        self.det_proc = AutoProcessor.from_pretrained(self.detector_id)
+        self.det = AutoModelForZeroShotObjectDetection.from_pretrained(self.detector_id).to(self.device)
+        self.sam_proc = SamProcessor.from_pretrained(self.segmenter_id)
+        self.sam = SamModel.from_pretrained(self.segmenter_id).to(self.device)
+        self._loaded = True
+
+    def detect(self, image: Image.Image, query: str) -> tuple[list[float], float] | None:
+        """Best box [x0, y0, x1, y1] and its score for `query`, or None."""
+        import torch
+
+        self._load()
+        text = query.lower().strip().rstrip(".") + "."  # Grounding DINO expects lowercase, dot-terminated
+        inputs = self.det_proc(images=image, text=text, return_tensors="pt").to(self.device)
+        with torch.no_grad():
+            outputs = self.det(**inputs)
+        post = self.det_proc.post_process_grounded_object_detection
+        kwargs = {"text_threshold": self.text_threshold, "target_sizes": [image.size[::-1]]}
+        try:  # newer transformers
+            res = post(outputs, inputs.input_ids, threshold=self.box_threshold, **kwargs)[0]
+        except TypeError:  # older transformers
+            res = post(outputs, inputs.input_ids, box_threshold=self.box_threshold, **kwargs)[0]
+        if len(res["scores"]) == 0:
+            return None
+        best = int(res["scores"].argmax())
+        return res["boxes"][best].tolist(), float(res["scores"][best])
+
+    def segment(self, image: Image.Image, box: list[float]) -> Image.Image:
+        import torch
+
+        self._load()
+        inputs = self.sam_proc(image, input_boxes=[[box]], return_tensors="pt").to(self.device)
+        with torch.no_grad():
+            out = self.sam(**inputs)
+        masks = self.sam_proc.image_processor.post_process_masks(
+            out.pred_masks.cpu(), inputs["original_sizes"].cpu(), inputs["reshaped_input_sizes"].cpu()
+        )[0]
+        h, w = masks.shape[-2:]
+        masks = masks.reshape(-1, h, w)  # SAM gives 3 candidate masks for the one box
+        scores = out.iou_scores.detach().cpu().reshape(-1)
+        best = int(scores.argmax())
+        return Image.fromarray((masks[best].numpy() * 255).astype(np.uint8))
+
+    def __call__(self, image: Image.Image, query: str = "signboard") -> TextArea:
+        found = self.detect(image, query)
+        if found is None:
+            raise LookupError(f"no {query!r} found in the image; pass a mask instead")
+        box, score = found
+        mask = self.segment(image, box)
+        return TextArea(corners=quad_from_mask(mask), mask=mask, score=score)
+
+
+def find_text_area(image: Image.Image, mask: Image.Image | None = None, query: str = "signboard",
+                   finder: AutoRegionFinder | None = None) -> TextArea:
+    """Mask mode when `mask` is given, else auto mode with `finder` (created if needed)."""
+    if mask is not None:
+        if mask.size != image.size:
+            raise ValueError(f"mask size {mask.size} differs from image size {image.size}")
+        return TextArea(corners=quad_from_mask(mask), mask=mask.convert("L"))
+    return (finder or AutoRegionFinder())(image, query)
