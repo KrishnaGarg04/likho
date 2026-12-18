@@ -73,7 +73,8 @@ class IndicOCR:
             except ImportError as e:
                 raise ImportError(
                     "IndicPhotoOCR is not installed: git clone https://github.com/Bhashini-IITJ/IndicPhotoOCR "
-                    "&& pip install -e IndicPhotoOCR"
+                    "&& pip install --no-deps -e IndicPhotoOCR "
+                    "&& pip install pytorch-lightning easydict lmdb timm nltk shapely scipy matplotlib"
                 ) from e
             self.ocr = OCR(verbose=False, identifier_lang=self.identifier_lang, device=self.device)
         return self.ocr

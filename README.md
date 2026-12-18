@@ -34,7 +34,9 @@ If no blend passes the OCR check, likho returns the un-blended placement, so the
 ```bash
 pip install git+https://github.com/KrishnaGarg04/likho                  # shaping + placement (CPU)
 pip install "likho[diffusion] @ git+https://github.com/KrishnaGarg04/likho"   # + GPU stages
-git clone https://github.com/Bhashini-IITJ/IndicPhotoOCR && pip install -e IndicPhotoOCR  # OCR check
+# OCR check. --no-deps: IndicPhotoOCR pins old versions that clash with diffusers
+git clone https://github.com/Bhashini-IITJ/IndicPhotoOCR && pip install --no-deps -e IndicPhotoOCR
+pip install pytorch-lightning easydict lmdb timm nltk shapely scipy matplotlib
 ```
 
 Shaping needs Pillow with Raqm (`python -c "from PIL import features; print(features.check('raqm'))"`).
