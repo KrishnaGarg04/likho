@@ -27,6 +27,11 @@ diffusion, and checks the result with OCR.
 
 If no blend passes the OCR check, likho returns the un-blended placement, so the spelling is never wrong.
 
+Generated "blank" signs usually still carry fake letters, so likho repaints the surface plain first
+(its main colour, its own lighting, a matching grain), then writes:
+
+![clearing a generated signboard](examples/clear_surface_demo.png)
+
 ![placement demo](examples/placement_demo.png)
 
 ## Install

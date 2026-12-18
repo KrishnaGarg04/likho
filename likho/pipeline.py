@@ -38,6 +38,8 @@ class Result:
     corners: np.ndarray
     attempts: list[Attempt] = field(default_factory=list)
     chosen: int = 0  # index into `attempts` of the returned image
+    placed: Image.Image | None = None  # text placed, before blending (for debugging)
+    found_by: str = ""  # "mask", or the word auto mode found the surface with
 
     @property
     def score(self) -> Score | None:
@@ -49,10 +51,14 @@ class Pipeline:
 
     def __init__(self, script: str = "devanagari", font: str | None = None, device: str = "cuda",
                  generator=None, finder=None, blender=None, reader=None, verify: bool = True,
-                 strength: float = 0.35, cpu_offload: bool = False, trust_ocr_checkpoints: bool = False):
-        """trust_ocr_checkpoints: let the OCR load its pickle-format model files (see verify.UNTRUSTED_MSG)."""
+                 strength: float = 0.35, cpu_offload: bool = False, trust_ocr_checkpoints: bool = False,
+                 clear_surface: bool = True):
+        """trust_ocr_checkpoints: let the OCR load its pickle-format model files (see verify.UNTRUSTED_MSG).
+        clear_surface: repaint the surface plain before writing (generated "blank" signs carry fake letters).
+        """
         self.script, self.font, self.device, self.verify = script, font, device, verify
         self.strength, self.cpu_offload, self.trust_ocr = strength, cpu_offload, trust_ocr_checkpoints
+        self.clear_surface = clear_surface
         self._generator, self._finder, self._blender, self._reader = generator, finder, blender, reader
 
     # Lazy defaults: heavy models load only when a stage actually needs them.
@@ -102,7 +108,9 @@ class Pipeline:
 
         area = find_text_area(image, mask=mask, query=query,
                               finder=None if mask is not None else self.finder)
-        placed = place_text(image, text, area.corners, font=self.font, color=color, script=self.script)
+        placed = place_text(image, text, area.corners, font=self.font, color=color, script=self.script,
+                            clear=self.clear_surface)
+        extra = {"placed": placed.image, "found_by": area.query}
 
         attempts: list[Attempt] = []
         for i, factor in enumerate(STRENGTH_STEPS):
@@ -111,11 +119,11 @@ class Pipeline:
                    else self.blender(placed.image, placed.text_mask, prompt or "", strength=strength,
                                      seed=seed + i))
             if not self.verify:
-                return Result(out, text, False, area.corners, [Attempt(strength, seed + i, out, None)])
+                return Result(out, text, False, area.corners, [Attempt(strength, seed + i, out, None)], **extra)
             sc = score(text, self.reader.read(out, area.corners))
             attempts.append(Attempt(strength, seed + i, out, sc))
             if sc.exact:
-                return Result(out, text, True, area.corners, attempts, chosen=i)
+                return Result(out, text, True, area.corners, attempts, chosen=i, **extra)
 
         best = min(range(len(attempts)), key=lambda k: attempts[k].score.cer)
-        return Result(attempts[best].image, text, False, area.corners, attempts, chosen=best)
+        return Result(attempts[best].image, text, False, area.corners, attempts, chosen=best, **extra)

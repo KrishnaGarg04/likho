@@ -99,3 +99,39 @@ def test_auto_finder_parks_models_on_cpu():
     with keep._on_device(model2):
         pass
     assert model2.where == ["cuda:fake"]
+
+
+def test_clear_surface_removes_fake_letters_only_inside():
+    from likho.place import clear_surface
+
+    img = np.asarray(surface()).copy()
+    rng = np.random.default_rng(1)
+    for _ in range(40):  # scribble dark "fake letters" on the board
+        x, y = int(rng.integers(200, 460)), int(rng.integers(140, 230))
+        img[y:y + 12, x:x + 3] = 20
+    scribbled = Image.fromarray(img)
+    cleared = clear_surface(scribbled, QUAD)
+    inside = np.asarray(mask_from_corners(QUAD, SIZE)) > 0
+    before, after = np.asarray(scribbled).astype(float), np.asarray(cleared).astype(float)
+    assert after[inside].std(axis=0).mean() < before[inside].std(axis=0).mean() / 3  # scribbles gone
+    assert np.array_equal(before[~inside], after[~inside])  # nothing outside changes
+    assert np.array_equal(np.asarray(clear_surface(scribbled, QUAD)), after)  # repeatable
+
+
+def test_auto_finder_falls_back_to_other_words():
+    from likho.region import AutoRegionFinder
+
+    scores = {"signboard": None, "sign board": None, "sign": ([0, 0, 50, 50], 0.25),
+              "board": ([10, 10, 300, 120], 0.5), "banner": ([0, 0, 9, 9], 0.9)}
+    asked = []
+
+    finder = AutoRegionFinder(device="cpu")
+
+    def fake_detect(image, word):
+        asked.append(word)
+        return scores.get(word)
+
+    finder.detect = fake_detect
+    _box, score, word = finder.find_box(Image.new("RGB", SIZE), "signboard")
+    assert word == "board" and score == 0.5
+    assert asked == ["signboard", "sign board", "sign", "board"]  # stopped once a good box was found

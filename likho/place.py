@@ -53,25 +53,72 @@ def pick_ink_color(image: Image.Image, corners: np.ndarray) -> tuple[int, int, i
     return tuple(int(c) for c in np.clip(ink, 0, 255))
 
 
-def _shading(image_rgb: np.ndarray, inside: np.ndarray) -> np.ndarray:
-    """Per-pixel brightness of the surface relative to its average (about 1.0), smoothed."""
+def _shading(image_rgb: np.ndarray, inside: np.ndarray, scale: float = 0.03,
+             limits: tuple[float, float] = (0.55, 1.45)) -> np.ndarray:
+    """Per-pixel brightness of the surface relative to its average (about 1.0), smoothed.
+
+    `scale` sets the blur (fraction of image size): larger keeps only broad light falloff.
+    """
     lum = _luminance(image_rgb.astype(np.float32))
-    sigma = max(3.0, 0.03 * max(lum.shape))  # remove texture, keep the light falloff
+    sigma = max(3.0, scale * max(lum.shape))  # remove texture, keep the light falloff
     filled = np.where(inside, lum, lum[inside].mean())
     smooth = cv2.GaussianBlur(filled, (0, 0), sigma)
-    return np.clip(smooth / max(1.0, float(lum[inside].mean())), 0.55, 1.45)
+    return np.clip(smooth / max(1.0, float(lum[inside].mean())), *limits)
+
+
+def shrink_quad(corners: np.ndarray, inset: float) -> np.ndarray:
+    """Move each corner toward the centre by `inset` (fraction of the distance)."""
+    c = np.asarray(corners, np.float32)
+    return c + (c.mean(axis=0) - c) * inset
+
+
+def clear_surface(image: Image.Image, corners: np.ndarray, inset: float = 0.015, feather: float = 1.5,
+                  seed: int = 0) -> Image.Image:
+    """Repaint the surface as a plain panel: its main colour, its own lighting, a matching grain.
+
+    Generated "blank" signs usually carry fake letters anyway; writing over them leaves a mess and
+    confuses the OCR check. `inset` keeps the board's frame or border.
+    """
+    rgb = np.asarray(image.convert("RGB"))
+    area = shrink_quad(corners, inset)
+    inside = np.asarray(mask_from_corners(area, image.size)) > 0
+    if inside.sum() < 16:
+        return image.convert("RGB")
+    pixels = rgb[inside].astype(np.float32)
+    rng = np.random.default_rng(seed)
+    sample = pixels[rng.choice(len(pixels), min(20000, len(pixels)), replace=False)]
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+    k = min(3, len(sample))
+    cv2.setRNGSeed(seed)  # k-means init uses OpenCV's own RNG: seed it so results repeat
+    _, labels, centers = cv2.kmeans(sample, k, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
+    main = int(np.bincount(labels.ravel(), minlength=k).argmax())
+    base = centers[main]
+    grain = float(np.clip(0.5 * sample[labels.ravel() == main].std(axis=0).mean(), 0.5, 4.0))
+
+    fill = np.empty(rgb.shape, np.float32)
+    fill[:] = base
+    # Broad, gentle shading only: the old design's colour blocks are not lighting.
+    fill *= _shading(rgb, inside, scale=0.12, limits=(0.85, 1.15))[..., None]
+    noise = cv2.GaussianBlur(rng.normal(0, grain, rgb.shape[:2]).astype(np.float32), (0, 0), 0.8)
+    fill += noise[..., None]
+
+    a = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), feather) if feather else inside.astype(np.float32)
+    a = (a * inside)[..., None]  # soft edge that never leaks outside the area
+    out = rgb.astype(np.float32) * (1 - a) + fill * a
+    return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))
 
 
 def place_text(image: Image.Image, text: str, corners: np.ndarray, font: str | None = None,
                color: tuple[int, int, int] | None = None, margin: float = 0.12,
-               lighting: bool = True, script: str = "devanagari") -> Placement:
+               lighting: bool = True, script: str = "devanagari", clear: bool = False) -> Placement:
     """Return the image with `text` drawn onto the quad `corners`, plus the warped ink mask.
 
     Args:
         margin: empty border inside the quad, as a fraction of its width/height.
         lighting: shade the ink with the surface's brightness falloff.
+        clear: repaint the surface plain first (removes fake or old lettering).
     """
-    img = image.convert("RGB")
+    img = clear_surface(image, corners) if clear else image.convert("RGB")
     corners = np.asarray(corners, np.float32)
     w, h = quad_size(corners)
     color = color or pick_ink_color(img, corners)

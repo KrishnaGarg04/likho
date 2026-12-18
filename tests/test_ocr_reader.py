@@ -101,5 +101,8 @@ def test_crop_uses_corners(fake_indicphotoocr):
     from likho.verify import crop_to_area
 
     img = Image.new("RGB", (640, 480))
-    crop = crop_to_area(img, np.array([[100, 100], [300, 100], [300, 200], [100, 200]]), pad=0.1)
-    assert crop.size == (240, 120)
+    crop = crop_to_area(img, np.array([[100, 100], [300, 100], [300, 200], [100, 200]]))
+    assert crop.size == (200, 100)  # the surface itself, straightened; nothing around it
+    tilted = np.array([[100, 120], [300, 90], [310, 190], [95, 210]], np.float32)
+    small = crop_to_area(img, tilted * 0.3)
+    assert small.height >= 64  # small surfaces are upscaled for the recogniser

@@ -23,6 +23,7 @@ class TextArea:
     corners: np.ndarray
     mask: Image.Image  # 'L', 255 inside the surface
     score: float = 1.0  # detector confidence (1.0 for user masks)
+    query: str = "mask"  # which word found it (auto mode)
 
 
 def order_corners(points: np.ndarray) -> np.ndarray:
@@ -65,11 +66,17 @@ class AutoRegionFinder:
 
     def __init__(self, detector: str = "IDEA-Research/grounding-dino-tiny",
                  segmenter: str = "facebook/sam-vit-base", device: str = "cuda",
-                 box_threshold: float = 0.3, text_threshold: float = 0.25, keep_on_gpu: bool = False):
+                 box_threshold: float = 0.2, text_threshold: float = 0.2, keep_on_gpu: bool = False,
+                 fallbacks: tuple[str, ...] = ("signboard", "sign board", "sign", "board", "banner", "label",
+                                               "poster"),
+                 min_area: float = 0.01, good_score: float = 0.45):
+        """Auto mode tries the requested word, then `fallbacks`, keeping the best box that covers at least
+        `min_area` of the image; it stops early once a box scores `good_score`."""
         """keep_on_gpu=False parks both models on the CPU between calls: they run once per image,
         and the ~1 GB they free is what lets SDXL + ControlNet + OCR fit on a 16 GB GPU."""
         self.detector_id, self.segmenter_id, self.device = detector, segmenter, device
         self.box_threshold, self.text_threshold, self.keep_on_gpu = box_threshold, text_threshold, keep_on_gpu
+        self.fallbacks, self.min_area, self.good_score = fallbacks, min_area, good_score
         self._loaded = False
 
     def _load(self) -> None:
@@ -113,10 +120,14 @@ class AutoRegionFinder:
             res = post(outputs, inputs.input_ids, threshold=self.box_threshold, **kwargs)[0]
         except TypeError:  # older transformers
             res = post(outputs, inputs.input_ids, box_threshold=self.box_threshold, **kwargs)[0]
-        if len(res["scores"]) == 0:
-            return None
-        best = int(res["scores"].argmax())
-        return res["boxes"][best].tolist(), float(res["scores"][best])
+        img_area = image.width * image.height
+        best = None
+        for box, sc in zip(res["boxes"].tolist(), res["scores"].tolist(), strict=True):
+            if (box[2] - box[0]) * (box[3] - box[1]) < self.min_area * img_area:
+                continue  # ignore tiny boxes (a sticker, a distant sign)
+            if best is None or sc > best[1]:
+                best = (box, float(sc))
+        return best
 
     def segment(self, image: Image.Image, box: list[float]) -> Image.Image:
         import torch
@@ -134,13 +145,25 @@ class AutoRegionFinder:
         best = int(scores.argmax())
         return Image.fromarray((masks[best].numpy() * 255).astype(np.uint8))
 
+    def find_box(self, image: Image.Image, query: str) -> tuple[list[float], float, str] | None:
+        """Best (box, score, word) over the query and its fallbacks."""
+        best = None
+        for word in dict.fromkeys([query, *self.fallbacks]):  # keeps order, drops repeats
+            found = self.detect(image, word)
+            if found and (best is None or found[1] > best[1]):
+                best = (found[0], found[1], word)
+            if best and best[1] >= self.good_score:
+                break
+        return best
+
     def __call__(self, image: Image.Image, query: str = "signboard") -> TextArea:
-        found = self.detect(image, query)
+        found = self.find_box(image, query)
         if found is None:
-            raise LookupError(f"no {query!r} found in the image; pass a mask instead")
-        box, score = found
+            tried = ", ".join(dict.fromkeys([query, *self.fallbacks]))
+            raise LookupError(f"no text surface found (tried: {tried}); pass a mask instead")
+        box, score, word = found
         mask = self.segment(image, box)
-        return TextArea(corners=quad_from_mask(mask), mask=mask, score=score)
+        return TextArea(corners=quad_from_mask(mask), mask=mask, score=score, query=word)
 
 
 def find_text_area(image: Image.Image, mask: Image.Image | None = None, query: str = "signboard",

@@ -47,17 +47,29 @@ def score(expected: str, got: str) -> Score:
     return Score(expected, got, exact_match(expected, got), char_error_rate(expected, got))
 
 
-def crop_to_area(image: Image.Image, corners: np.ndarray | None, pad: float = 0.15) -> Image.Image:
-    """Crop to the text surface (plus padding) so OCR isn't distracted by the rest of the scene."""
+def crop_to_area(image: Image.Image, corners: np.ndarray | None, pad: float = 0.04) -> Image.Image:
+    """The text surface only, straightened to a flat rectangle, for OCR.
+
+    A padded bounding box would also take in the rest of the scene (other signs, posters), which the OCR
+    then reads too. Rectifying the quad also undoes the perspective, which the recogniser prefers.
+    `pad` keeps a thin border (fraction of the surface size) so edge letters are not clipped.
+    """
     if corners is None:
         return image
-    c = np.asarray(corners)
-    x0, y0 = c.min(axis=0)
-    x1, y1 = c.max(axis=0)
-    px, py = (x1 - x0) * pad, (y1 - y0) * pad
-    box = (max(0, int(x0 - px)), max(0, int(y0 - py)),
-           min(image.width, int(x1 + px)), min(image.height, int(y1 + py)))
-    return image.crop(box)
+    import cv2
+
+    from .place import quad_size
+
+    c = np.asarray(corners, np.float32)
+    w, h = quad_size(c)
+    scale = max(1.0, 64 / h)  # small surfaces are upscaled so letters are at least ~64 px tall
+    W, H = round(w * scale), round(h * scale)
+    px, py = W * pad, H * pad
+    dst = np.array([[px, py], [W - px, py], [W - px, H - py], [px, H - py]], np.float32)
+    M = cv2.getPerspectiveTransform(c, dst)
+    flat = cv2.warpPerspective(np.asarray(image.convert("RGB")), M, (W, H), flags=cv2.INTER_CUBIC,
+                               borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(flat)
 
 
 SCRIPT_TO_OCR_LANG = {"devanagari": "hindi"}  # IndicPhotoOCR's recognition model per script
